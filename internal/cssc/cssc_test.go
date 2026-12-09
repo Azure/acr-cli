@@ -6,6 +6,7 @@ package cssc
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/Azure/acr-cli/acr"
@@ -561,6 +562,76 @@ func TestValidateFilter(t *testing.T) {
 		}
 		err := filter.ValidateFilter()
 		assert.Nil(t, err)
+	})
+	// 13. Should return no error for valid nested OCI repository names and wildcard tag
+	t.Run("ValidNestedRepositoryAndWildcardTagTest", func(t *testing.T) {
+		filter := Filter{
+			Version:       "v1",
+			TagConvention: "incremental",
+			Repositories: []Repository{
+				{
+					Repository: "org/team.app-1/service_2",
+					Tags:       []string{"*"},
+					Enabled:    boolPtr(true),
+				},
+			},
+		}
+		err := filter.ValidateFilter()
+		assert.Nil(t, err)
+	})
+	// 14. Should return error when repository name does not conform to OCI naming rules
+	t.Run("InvalidRepositoryNameTest", func(t *testing.T) {
+		invalidRepos := []string{
+			"approved/../probe",
+			"../probe",
+			"Approved/Probe",
+			"approved/probe,other",
+			"approved/probe test",
+			"approved/probe;test",
+			strings.Repeat("a", maxRepositoryNameLength+1),
+		}
+		for _, repoName := range invalidRepos {
+			filter := Filter{
+				Version:       "v1",
+				TagConvention: "incremental",
+				Repositories: []Repository{
+					{
+						Repository: repoName,
+						Tags:       []string{testutil.TagName1},
+						Enabled:    boolPtr(true),
+					},
+				},
+			}
+			err := filter.ValidateFilter()
+			assert.ErrorContains(t, err, "invalid repository name", "expected error for repository %q", repoName)
+		}
+	})
+	// 15. Should return error when tag does not conform to OCI tag rules
+	t.Run("InvalidTagNameTest", func(t *testing.T) {
+		invalidTags := []string{
+			"v1/bad",
+			"v1,v2",
+			"v1 bad",
+			"v1;bad",
+			".v1",
+			"-v1",
+			strings.Repeat("a", 129),
+		}
+		for _, tagName := range invalidTags {
+			filter := Filter{
+				Version:       "v1",
+				TagConvention: "incremental",
+				Repositories: []Repository{
+					{
+						Repository: testutil.RepoName1,
+						Tags:       []string{tagName},
+						Enabled:    boolPtr(true),
+					},
+				},
+			}
+			err := filter.ValidateFilter()
+			assert.ErrorContains(t, err, "invalid tag", "expected error for tag %q", tagName)
+		}
 	})
 }
 

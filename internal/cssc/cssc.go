@@ -24,6 +24,7 @@ import (
 
 	oras "oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
+	"oras.land/oras-go/v2/registry"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/retry"
@@ -37,6 +38,8 @@ const (
 	Incremental TagConvention = "incremental"
 	// Floating represents the floating tag convention using -patched suffix.
 	Floating TagConvention = "floating"
+	// ACR caps repository names at 255 characters since oras-go's ValidateRepository checks format only
+	maxRepositoryNameLength = 255
 )
 
 // IsValid validates that the TagConvention is either incremental or floating.
@@ -162,6 +165,13 @@ func (filter *Filter) ValidateFilter() error {
 		if repo.Repository == "" {
 			return errors.New("Repository is required in the filter")
 		}
+		if len(repo.Repository) > maxRepositoryNameLength {
+			return fmt.Errorf("invalid repository name %q: exceeds maximum length of %d characters", repo.Repository, maxRepositoryNameLength)
+		}
+		repoRef := registry.Reference{Repository: repo.Repository}
+		if err := repoRef.ValidateRepository(); err != nil {
+			return errors.Wrap(err, "invalid repository name in the filter")
+		}
 		if repo.Tags == nil || len(repo.Tags) == 0 {
 			return errors.New("Tags is required in the filter")
 		}
@@ -170,6 +180,12 @@ func (filter *Filter) ValidateFilter() error {
 		for _, tag := range repo.Tags {
 			if tag == "" {
 				return errors.New("Tag is required in the filter")
+			}
+			if tag != "*" {
+				tagRef := registry.Reference{Reference: tag}
+				if err := tagRef.ValidateReferenceAsTag(); err != nil {
+					return errors.Wrap(err, fmt.Sprintf("invalid tag for repository %q in the filter", repo.Repository))
+				}
 			}
 			if endsWithIncrementalOrFloatingPattern(tag) {
 				incorrectTags = append(incorrectTags, tag)
@@ -245,11 +261,12 @@ func ApplyFilterAndGetFilteredList(ctx context.Context, acrClient api.AcrCLIClie
 					continue
 				}
 				// This is needed to evaluate all versions of patch tags when original tag is specified in the filter
+				escapedTag := regexp.QuoteMeta(ftag)
 				var re *regexp.Regexp
 				if filter.TagConvention == Floating {
-					re = regexp.MustCompile(`^` + ftag + `(-patched\d*)?$`)
+					re = regexp.MustCompile(`^` + escapedTag + `(-patched\d*)?$`)
 				} else {
-					re = regexp.MustCompile(`^` + ftag + `(-[1-9]\d{0,2})?$`)
+					re = regexp.MustCompile(`^` + escapedTag + `(-[1-9]\d{0,2})?$`)
 				}
 				for _, tag := range tagList {
 					if re.MatchString(*tag.Name) {
