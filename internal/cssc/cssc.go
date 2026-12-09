@@ -38,9 +38,7 @@ const (
 	Incremental TagConvention = "incremental"
 	// Floating represents the floating tag convention using -patched suffix.
 	Floating TagConvention = "floating"
-
-	// ACR allows repository names up to 256 characters.
-	// oras-go's ValidateRepository checks allowed characters and format, but does not check length.
+	// ACR caps repository names at 256 characters; oras-go's ValidateRepository checks format only.
 	maxRepositoryNameLength = 256
 )
 
