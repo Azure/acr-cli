@@ -168,11 +168,11 @@ func (filter *Filter) ValidateFilter() error {
 			return errors.New("Repository is required in the filter")
 		}
 		if len(repo.Repository) > maxRepositoryNameLength {
-			return errors.Errorf("invalid repository name %q: exceeds maximum length of %d characters", repo.Repository, maxRepositoryNameLength)
+			return fmt.Errorf("invalid repository name %q: exceeds maximum length of %d characters", repo.Repository, maxRepositoryNameLength)
 		}
 		repoRef := registry.Reference{Repository: repo.Repository}
 		if err := repoRef.ValidateRepository(); err != nil {
-			return errors.Wrapf(err, "invalid repository name %q in the filter", repo.Repository)
+			return errors.Wrap(err, "invalid repository name in the filter")
 		}
 		if repo.Tags == nil || len(repo.Tags) == 0 {
 			return errors.New("Tags is required in the filter")
@@ -186,7 +186,7 @@ func (filter *Filter) ValidateFilter() error {
 			if tag != "*" {
 				tagRef := registry.Reference{Reference: tag}
 				if err := tagRef.ValidateReferenceAsTag(); err != nil {
-					return errors.Wrapf(err, "invalid tag %q for repository %q in the filter", tag, repo.Repository)
+					return errors.Wrap(err, fmt.Sprintf("invalid tag for repository %q in the filter", repo.Repository))
 				}
 			}
 			if endsWithIncrementalOrFloatingPattern(tag) {
