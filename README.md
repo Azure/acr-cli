@@ -422,6 +422,20 @@ To avoid this, use a more specific `--filter` to target only repositories you ha
 ABAC registries process repositories in batches, where each batch shares a single token scope. Token refresh happens dynamically when API calls detect token expiration. The batch size can be configured via the `ABAC_BATCH_SIZE` environment variable (default: 10).
 
 
+### Setting image version information
+
+Set `ACR_VERSION` and `ACR_REVISION` when building the image:
+
+```sh
+docker build \
+    --build-arg ACR_VERSION=0.22 \
+    --build-arg ACR_REVISION="$(git rev-parse HEAD)" \
+    -t acr:0.22 .
+```
+
+Both arguments are optional and default to empty strings. Run `acr version` in
+the image to view them.
+
 ### Integration with ACR Tasks
 
 To run a locally built version of the ACR-CLI using ACR Tasks follow these steps:
