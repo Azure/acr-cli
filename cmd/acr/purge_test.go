@@ -3608,6 +3608,9 @@ func TestParseDuration(t *testing.T) {
 		{"15p", 0, errors.New("time: unknown unit \"p\" in duration \"15p\"")},
 		{"15", 0 * time.Minute, errors.New("time: missing unit in duration \"15\"")},
 		{"1d1h3m", -25*time.Hour - 3*time.Minute, nil},
+		{"0.5d", 0, errors.New("invalid ago duration \"0.5d\": input does not match format")},
+		{"1h30d", 0, errors.New("invalid ago duration \"1h30d\": input does not match format")},
+		{"abcd", 0, errors.New("invalid ago duration \"abcd\": expected integer")},
 	}
 	assert := assert.New(t)
 	for _, table := range tables {
