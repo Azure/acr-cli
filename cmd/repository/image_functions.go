@@ -361,11 +361,7 @@ func GetUntaggedManifests(ctx context.Context, poolSize int, acrClient api.AcrCL
 			// If the manifest cannot be deleted or written to we can skip them (ACR will not allow deletion of these manifests)
 			// Unless --include-locked flag is set, in which case we will unlock them first
 			// When count limits are not set, apply lock protection during discovery.
-			if opts.MinManifests < 0 && opts.MaxManifests < 0 && !opts.IncludeLocked && manifest.ChangeableAttributes != nil {
-				if isLockedForDeletion(manifest.ChangeableAttributes) {
-					continue
-				}
-			}
+			isProtectedByLock := opts.MinManifests < 0 && opts.MaxManifests < 0 && !opts.IncludeLocked && isLockedForDeletion(manifest.ChangeableAttributes)
 
 			// _____MANIFEST HAS TAGS_____
 			// Check tags first since it's cheaper and can short-circuit age criteria evaluation
@@ -390,10 +386,10 @@ func GetUntaggedManifests(ctx context.Context, poolSize int, acrClient api.AcrCL
 			}
 
 			// _____MANIFEST IS PROTECTED BY AGE CRITERIA____
-			// Only check age criteria if not already protected by tags (optimization)
+			// Only check age criteria if not already protected by a lock or tags (optimization)
 			isProtectedByAge := false
 			// When count limits are not set, apply age protection during discovery.
-			if opts.MinManifests < 0 && opts.MaxManifests < 0 && !isProtectedByTags && opts.DeleteCutoff != nil {
+			if opts.MinManifests < 0 && opts.MaxManifests < 0 && !isProtectedByLock && !isProtectedByTags && opts.DeleteCutoff != nil {
 				// Take the more conservative approach and protect manifests with no last update time
 				if manifest.LastUpdateTime == nil {
 					isProtectedByAge = true
@@ -410,7 +406,7 @@ func GetUntaggedManifests(ctx context.Context, poolSize int, acrClient api.AcrCL
 				}
 			}
 
-			if isProtectedByTags || isProtectedByAge {
+			if isProtectedByLock || isProtectedByTags || isProtectedByAge {
 				// If the media type is not set, we will have to identify the manifest type from its fields, in this case the manifests field.
 				// This should not really happen for this API but we will handle it gracefully.
 				if manifest.MediaType != nil {
@@ -419,9 +415,9 @@ func GetUntaggedManifests(ctx context.Context, poolSize int, acrClient api.AcrCL
 						continue
 					}
 				}
-				// _____MANIFEST IS PROTECTED BY TAGS OR AGE CRITERIA BUT IS A LIST/INDEX_____
+				// _____MANIFEST IS PROTECTED BY A LOCK, TAGS OR AGE CRITERIA BUT IS A LIST/INDEX_____
 				group.SubmitErr(func() error {
-					// For tagged indexes/lists, we need to get dependencies and add them to ignore list
+					// For protected indexes/lists, we need to get dependencies and add them to ignore list
 					// We don't need to check deletability attributes since it's not deletable, just get dependencies
 					manifestBytes, err := acrClient.GetManifest(ctx, repoName, *manifest.Digest)
 					if err != nil {
@@ -443,7 +439,7 @@ func GetUntaggedManifests(ctx context.Context, poolSize int, acrClient api.AcrCL
 					}
 					return nil
 				})
-				continue // We can skip the rest since the index is tagged and we are going to find its children
+				continue // We can skip the rest since the index is protected and we are going to find its children
 			}
 
 			// TODO: #468 I am a little unclear as to why this was ever an option but respecting it for now. Its not used by the purge scenarios only for
