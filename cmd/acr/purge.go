@@ -504,7 +504,9 @@ func parseDuration(ago string) (time.Duration, error) {
 	// The supported format is %d%s where the string is a valid go duration string.
 	if strings.Contains(ago, "d") {
 		if _, err := fmt.Sscanf(ago, "%dd%s", &days, &durationString); err != nil {
-			_, _ = fmt.Sscanf(ago, "%dd", &days)
+			if _, err := fmt.Sscanf(ago, "%dd", &days); err != nil {
+				return time.Duration(0), fmt.Errorf("invalid ago duration %q: %w", ago, err)
+			}
 			durationString = ""
 		}
 	} else {
