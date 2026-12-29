@@ -981,6 +981,81 @@ func TestGetUntaggedManifestsWithAgeCriteria(t *testing.T) {
 		mockClient.AssertExpectations(t)
 	})
 
+	t.Run("Children of a locked index are protected", func(t *testing.T) {
+		cutoff := parseTime(t, "2024-11-01T12:00:00Z")
+		orphanOnly := []string{"sha256:orphan"}
+		all := []string{"sha256:index", "sha256:child", "sha256:orphan"}
+		indexTypes := []struct {
+			name      string
+			indexType string
+			childType string
+		}{
+			{name: "Docker manifest list", indexType: mediaTypeDockerManifestList, childType: "application/vnd.docker.distribution.manifest.v2+json"},
+			{name: "OCI image index", indexType: v1.MediaTypeImageIndex, childType: v1.MediaTypeImageManifest},
+		}
+		locks := []struct {
+			name          string
+			deleteEnabled bool
+			writeEnabled  bool
+		}{
+			{name: "DeleteEnabled false", deleteEnabled: false, writeEnabled: true},
+			{name: "WriteEnabled false", deleteEnabled: true, writeEnabled: false},
+		}
+		testCases := []struct {
+			name     string
+			tags     []string
+			opts     UntaggedManifestsOptions
+			expected []string
+		}{
+			{name: "Tagged index", tags: []string{"latest"}, opts: UntaggedManifestsOptions{MinManifests: -1, MaxManifests: -1}, expected: orphanOnly},
+			{name: "Untagged index", opts: UntaggedManifestsOptions{MinManifests: -1, MaxManifests: -1}, expected: orphanOnly},
+			{name: "Tagged index with include locked", tags: []string{"latest"}, opts: UntaggedManifestsOptions{IncludeLocked: true, MinManifests: -1, MaxManifests: -1}, expected: orphanOnly},
+			{name: "Untagged index with include locked", opts: UntaggedManifestsOptions{IncludeLocked: true, MinManifests: -1, MaxManifests: -1}, expected: all},
+			// Zero limits make every untagged manifest eligible, so only the lock can retain an untagged index and its child.
+			{name: "Tagged index with minimum", tags: []string{"latest"}, opts: UntaggedManifestsOptions{DeleteCutoff: &cutoff, MinManifests: 0, MaxManifests: -1}, expected: orphanOnly},
+			{name: "Untagged index with minimum", opts: UntaggedManifestsOptions{DeleteCutoff: &cutoff, MinManifests: 0, MaxManifests: -1}, expected: orphanOnly},
+			{name: "Untagged index with minimum and include locked", opts: UntaggedManifestsOptions{IncludeLocked: true, DeleteCutoff: &cutoff, MinManifests: 0, MaxManifests: -1}, expected: all},
+			{name: "Tagged index with maximum", tags: []string{"latest"}, opts: UntaggedManifestsOptions{MinManifests: -1, MaxManifests: 0}, expected: orphanOnly},
+			{name: "Untagged index with maximum", opts: UntaggedManifestsOptions{MinManifests: -1, MaxManifests: 0}, expected: orphanOnly},
+			{name: "Untagged index with maximum and include locked", opts: UntaggedManifestsOptions{IncludeLocked: true, MinManifests: -1, MaxManifests: 0}, expected: all},
+		}
+
+		for _, it := range indexTypes {
+			for _, lock := range locks {
+				for _, tc := range testCases {
+					t.Run(it.name+"/"+lock.name+"/"+tc.name, func(t *testing.T) {
+						mockClient := &mocks.AcrCLIClientInterface{}
+						manifests := createManifestsResult([]manifestTestData{
+							{digest: "sha256:index", tags: tc.tags, lastUpdate: oldTimestamp, mediaType: it.indexType},
+							{digest: "sha256:child", tags: nil, lastUpdate: oldTimestamp, mediaType: it.childType},
+							{digest: "sha256:orphan", tags: nil, lastUpdate: oldTimestamp, mediaType: it.childType},
+						})
+						indexAttributes := (*manifests.ManifestsAttributes)[0].ChangeableAttributes
+						*indexAttributes.DeleteEnabled = lock.deleteEnabled
+						*indexAttributes.WriteEnabled = lock.writeEnabled
+
+						mockClient.On("GetAcrManifests", ctx, repoName, "", "").Return(manifests, nil).Once()
+						mockClient.On("GetAcrManifests", ctx, repoName, "", "sha256:orphan").Return(createEmptyManifestsResult(), nil).Once()
+						// Which manifests are fetched depends on the media type and options.
+						mockClient.On("GetManifest", ctx, repoName, "sha256:index").Return([]byte(`{"manifests":[{"digest":"sha256:child"}]}`), nil).Maybe()
+						mockClient.On("GetManifest", ctx, repoName, "sha256:child").Return([]byte(`{}`), nil).Maybe()
+						mockClient.On("GetManifest", ctx, repoName, "sha256:orphan").Return([]byte(`{}`), nil).Maybe()
+
+						result, err := GetUntaggedManifests(ctx, poolSize, mockClient, repoName, tc.opts, nil)
+
+						assert.NoError(t, err)
+						var digests []string
+						for _, manifest := range result {
+							digests = append(digests, *manifest.Digest)
+						}
+						assert.ElementsMatch(t, tc.expected, digests)
+						mockClient.AssertExpectations(t)
+					})
+				}
+			}
+		}
+	})
+
 	t.Run("Dry run with age criteria", func(t *testing.T) {
 		mockClient := &mocks.AcrCLIClientInterface{}
 
